@@ -100,6 +100,17 @@ model ClothingImage {
   cutoutStatus    String    @default("NONE") // NONE, PENDING, DONE, FAILED
   cutoutError     String?
   cutoutAt        DateTime?
+  // ---- T-CL-030 ---- AI hanger picture (display only; try-on and canvas never use it)
+  hangerStatus     String    @default("NONE") // NONE, PENDING, READY (waiting for a pick), DONE, FAILED
+  hangerCandidates Json?     // [{ path, thumbPath, seed, corrected }]
+  hangerPath       String?   // the candidate the user picked
+  hangerThumbPath  String?
+  hangerShow       Boolean   @default(true) // false = show the photo even though a hanger picture exists
+  hangerSeeds      Int[]     @default([]) // seeds already used, so "regenerate" gives different pictures
+  hangerRejected   Boolean   @default(false) // the user turned the pictures down: batch skips this photo
+  hangerJobId      String?   // results are written only while this still matches
+  hangerError      String?
+  hangerAt         DateTime?
 
   @@index([clothingItemId])
 }

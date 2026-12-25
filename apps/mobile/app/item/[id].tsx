@@ -15,7 +15,10 @@ import {
   type LaundryStatus,
 } from '@closet/shared';
 import { api } from '@/lib/api';
-import { imageUrl, fullImage } from '@/lib/images';
+import { imageUrl, fullImage, showsHanger } from '@/lib/images';
+import { showHanger } from '@/lib/hanger';
+import { AiTag } from '@/components/hanger/AiTag';
+import { HangerPanel } from '@/components/hanger/HangerPanel';
 import { recutout, skipCutoutOnServer } from '@/lib/cutout';
 import { useTryonStatus, TRYON_CATEGORIES } from '@/lib/tryon';
 import { queryClient } from '@/lib/query-client';
@@ -63,6 +66,7 @@ export default function ItemDetailScreen() {
     setRecutting(true);
     try {
       await recutout(imageId);
+      queryClient.invalidateQueries({ queryKey: ['hanger', imageId] }); // 重新去背後舊衣架圖失效
       await queryClient.invalidateQueries({ queryKey: ['items', id] });
     } catch (err: any) {
       showAlert('重新去背失敗', err.message);
@@ -78,11 +82,20 @@ export default function ItemDetailScreen() {
     setRecutting(true);
     try {
       await skipCutoutOnServer(imageId);
+      queryClient.invalidateQueries({ queryKey: ['hanger', imageId] });
       await queryClient.invalidateQueries({ queryKey: ['items', id] });
     } catch (err: any) {
       showAlert('還原失敗', err.message);
     } finally {
       setRecutting(false);
+    }
+  };
+
+  const toggleHanger = async (imageId: string, show: boolean) => {
+    try {
+      await showHanger(imageId, show);
+    } catch (err: any) {
+      showAlert('切換失敗', err.message);
     }
   };
 
@@ -168,8 +181,8 @@ export default function ItemDetailScreen() {
                 scrollEventThrottle={50}
               >
                 {images.map((img: any) => {
-                  // 主圖優先用去背圖（放在卡色底上），否則用顯示版原圖
-                  const shown = fullImage(img);
+                  // 有選定衣架圖且沒切回原圖就顯示它；否則優先用去背圖（放在卡色底上），再來是顯示版原圖
+                  const shown = showsHanger(img) ? { path: img.hangerPath as string, cutout: false } : fullImage(img);
                   return (
                     <View key={img.id} style={{ width: colW, height: 292, alignItems: 'center', justifyContent: 'center', padding: shown.cutout ? 16 : 0 }}>
                       {shown.path ? (
@@ -199,7 +212,20 @@ export default function ItemDetailScreen() {
                 <StatusTag kind="OFF_SEASON" />
               </View>
             ) : null}
-            {images[imgIndex] ? (
+            {images[imgIndex]?.hangerPath ? (
+              <>
+                {showsHanger(images[imgIndex]) ? <AiTag style={{ position: 'absolute', left: 12, top: off ? 40 : 12 }} /> : null}
+                <Pressable
+                  onPress={() => toggleHanger(images[imgIndex].id, !showsHanger(images[imgIndex]))}
+                  accessibilityRole="button"
+                  accessibilityLabel={showsHanger(images[imgIndex]) ? '看原圖' : '看衣架圖'}
+                  style={{ position: 'absolute', right: 10, top: 10, minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: c.ink, backgroundColor: c.paper }}
+                >
+                  <Txt size={12}>{showsHanger(images[imgIndex]) ? '看原圖' : '看衣架圖'}</Txt>
+                </Pressable>
+              </>
+            ) : null}
+            {images[imgIndex] && !showsHanger(images[imgIndex]) ? (
               <View style={{ position: 'absolute', left: 14, bottom: 4 }}>
                 {images[imgIndex].cutoutStatus === 'PENDING' ? (
                   <View style={{ minHeight: 36, justifyContent: 'center' }}>
@@ -259,6 +285,10 @@ export default function ItemDetailScreen() {
               <View style={{ marginTop: 14 }}>
                 <Button label="虛擬試穿" icon="body-outline" variant="outline" onPress={() => router.push(`/item/tryon?id=${id}`)} />
               </View>
+            ) : null}
+
+            {images[imgIndex] ? (
+              <HangerPanel key={images[imgIndex].id} image={images[imgIndex]} category={item.category} />
             ) : null}
 
             <View style={{ marginTop: 14 }}>

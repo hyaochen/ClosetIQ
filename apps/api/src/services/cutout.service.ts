@@ -4,20 +4,28 @@ import fs from 'node:fs/promises';
 import sharp from 'sharp';
 import { prisma } from '../lib/prisma.js';
 import { storagePath } from '../lib/storage.js';
+import { invalidateHanger } from '../lib/hanger-files.js';
 
 
 // Feature is on only when REMBG_URL is set. Without it uploads behave exactly as before.
 export const rembgUrl = () => (process.env.REMBG_URL || '').replace(/\/$/, '');
 export const cutoutEnabled = () => rembgUrl() !== '';
-const rembgModel = () => process.env.REMBG_MODEL || 'isnet-general-use';
-// The first request after the sidecar starts also loads the model (~10s on CPU), so 60s default.
-const timeoutMs = () => parseInt(process.env.CUTOUT_TIMEOUT_MS || '60000');
+const rembgModel = () => process.env.REMBG_MODEL || 'bria-rmbg';
+// bria-rmbg on 4 CPU threads: ~20 s for the first request (model load), ~10-12 s afterwards. 120 s leaves room for a busy host.
+const timeoutMs = () => parseInt(process.env.CUTOUT_TIMEOUT_MS || '120000');
 
 const SEND_MAX_EDGE = 1024; // long edge sent to rembg (the model works at low res anyway)
 const OUT_MAX_EDGE = 1024; // long edge of the stored transparent cutout
 const THUMB_EDGE = 300;
 const ALPHA_THRESHOLD = 16;
 const MIN_COVERAGE = 0.01; // less than 1% opaque pixels => mask is empty, treat as failure
+// Stored cutouts replace the picture the user sees, so they are checked harder (8 real photos measured 0.32 - 0.66).
+const MIN_STORED_COVERAGE = 0.02;
+const MAX_STORED_COVERAGE = 0.95;
+// bria-rmbg output is min-max stretched, so a picture without a subject still gets "coverage". Its mask is a soft
+// haze though: the share of near-opaque pixels was 0 on gradient / noise images and at least 0.97 on the real photos.
+const SOLID_ALPHA = 230;
+const MIN_SOLID_SHARE = 0.5;
 const MAX_TRYON_COVERAGE = 0.92; // mask over nearly the whole frame => the background was kept
 
 class Queue {
@@ -39,6 +47,11 @@ class Queue {
 }
 // Single in-flight rembg call: the sidecar is CPU bound and has a memory cap.
 const queue = new Queue(1);
+
+/** rembg on an already prepared JPEG, through the same single slot as the cutouts (used by the hanger colour mask). */
+export function rembgRemove(jpeg: Buffer): Promise<Buffer> {
+  return queue.run(() => callRembg(jpeg));
+}
 
 async function callRembg(jpeg: Buffer): Promise<Buffer> {
   const fd = new FormData();
@@ -81,7 +94,7 @@ export async function cutoutForTryon(originalPath: string): Promise<Buffer | nul
 }
 
 /** Crop to the opaque bounding box (+4% pad) so collage / card layouts can centre the garment. */
-async function trimToSubject(png: Buffer): Promise<{ image: Buffer; coverage: number }> {
+async function trimToSubject(png: Buffer): Promise<{ image: Buffer; coverage: number; solidShare: number }> {
   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = info;
   let minX = width;
@@ -89,10 +102,12 @@ async function trimToSubject(png: Buffer): Promise<{ image: Buffer; coverage: nu
   let maxX = -1;
   let maxY = -1;
   let opaque = 0;
+  let solid = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       if (data[(y * width + x) * 4 + 3] > ALPHA_THRESHOLD) {
         opaque++;
+        if (data[(y * width + x) * 4 + 3] > SOLID_ALPHA) solid++;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -101,7 +116,8 @@ async function trimToSubject(png: Buffer): Promise<{ image: Buffer; coverage: nu
     }
   }
   const coverage = opaque / (width * height);
-  if (maxX < 0) return { image: png, coverage: 0 };
+  if (maxX < 0) return { image: png, coverage: 0, solidShare: 0 };
+  const solidShare = solid / opaque;
   const pad = Math.round(Math.max(maxX - minX, maxY - minY) * 0.04);
   const left = Math.max(0, minX - pad);
   const top = Math.max(0, minY - pad);
@@ -110,7 +126,7 @@ async function trimToSubject(png: Buffer): Promise<{ image: Buffer; coverage: nu
   const image = await sharp(png)
     .extract({ left, top, width: right - left + 1, height: bottom - top + 1 })
     .toBuffer();
-  return { image, coverage };
+  return { image, coverage, solidShare };
 }
 
 /** User chose the original photo: drop any cutout files and mark SKIPPED (a still-running job will discard its result). */
@@ -121,10 +137,19 @@ export async function skipCutout(imageId: string): Promise<void> {
   for (const p of [image.cutoutPath, image.cutoutThumbPath]) {
     if (p) await fs.unlink(path.join(root, p)).catch(() => {});
   }
+  await invalidateHanger(imageId); // the hanger picture was drawn from the cutout that is going away
   await prisma.clothingImage.update({
     where: { id: imageId },
     data: { cutoutStatus: 'SKIPPED', cutoutPath: null, cutoutThumbPath: null, cutoutError: null, cutoutAt: null },
   });
+}
+
+/** Why a stored cutout must be rejected, or null when it looks plausible. */
+export function coverageProblem(coverage: number, solidShare = 1): string | null {
+  if (!(coverage >= MIN_STORED_COVERAGE)) return 'empty mask';
+  if (coverage > MAX_STORED_COVERAGE) return 'background not removed';
+  if (solidShare < MIN_SOLID_SHARE) return 'uncertain mask';
+  return null;
 }
 
 async function markFailed(imageId: string, reason: string) {
@@ -152,8 +177,9 @@ export async function runCutout(imageId: string): Promise<void> {
       const root = storagePath();
       const src = await fs.readFile(path.join(root, image.originalPath));
       const cut = await callRembg(await rembgInput(src));
-      const { image: trimmed, coverage } = await trimToSubject(cut);
-      if (coverage < MIN_COVERAGE) throw new Error('empty mask');
+      const { image: trimmed, coverage, solidShare } = await trimToSubject(cut);
+      const problem = coverageProblem(coverage, solidShare);
+      if (problem) throw new Error(problem);
 
       // Same user dir layout as the other variants
       const userDir = image.originalPath.split('/')[0];

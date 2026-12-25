@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '@/lib/theme';
 import { imageUrl, tileImage, type ImageLike, type TileLike } from '@/lib/images';
 import { Txt, Numeral } from './Text';
+import { AiTag } from '@/components/hanger/AiTag';
 
 /** 斜體大數字 + 小標，格間直線分隔，上下 1px 墨線 */
 export function StatRow({ stats }: { stats: { value: string | number; label: string }[] }) {
@@ -61,13 +62,14 @@ export function GarmentTile({
           <Image
             source={{ uri: imageUrl(shown.path) }}
             style={{ width: '100%', height: '100%', opacity: dim ? 0.55 : 1 }}
-            contentFit={shown.cutout ? 'contain' : fit}
+            contentFit={shown.cutout || shown.hanger ? 'contain' : fit}
             accessibilityIgnoresInvertColors
           />
         </View>
       ) : (
         <Ionicons name="shirt-outline" size={fill ? 32 : Math.min(40, height / 3)} color={c.mute} style={{ opacity: dim ? 0.55 : 1 }} />
       )}
+      {shown.hanger ? <AiTag compact={!fill && height < 90} style={{ position: 'absolute', right: 2, bottom: 2 }} /> : null}
       {overlay ? <View style={{ position: 'absolute', left: 8, top: 8 }}>{overlay}</View> : null}
     </View>
   );

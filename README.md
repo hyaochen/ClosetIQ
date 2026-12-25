@@ -20,6 +20,12 @@
 
 ---
 
+### 去背與 AI 衣架圖
+
+- 去背模型預設 `bria-rmbg`（rembg sidecar，可用 `REMBG_MODEL` 覆寫）。**授權為 CC BY-NC 4.0（非商用）**；商用時改成 `birefnet-general`（MIT）。
+  需要約 1 GB 模型檔、推論峰值約 6.7 GiB 記憶體（`tools/rembg/serve.py` 調整過 onnxruntime 設定，預設值會到 13.5 GiB）。
+- AI 衣架圖（選用，本機 GPU）：見 `tools/hanger-bridge/README.md`。僅供展示並標示「AI 示意」，虛擬試穿與拼貼畫布一律使用去背圖。
+
 ## 畫面截圖
 
 <p align="center">
