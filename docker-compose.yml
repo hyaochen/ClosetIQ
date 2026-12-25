@@ -34,7 +34,9 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8083}
       # ---- P2 ----
       REMBG_URL: http://rembg:7000
-      REMBG_MODEL: ${REMBG_MODEL:-isnet-general-use}
+      # bria-rmbg (RMBG 2.0) is CC BY-NC 4.0: non-commercial use only. For commercial use set REMBG_MODEL=birefnet-general (MIT).
+      REMBG_MODEL: ${REMBG_MODEL:-bria-rmbg}
+      CUTOUT_TIMEOUT_MS: ${CUTOUT_TIMEOUT_MS:-120000}
       CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
       AI_DAILY_LIMIT: ${AI_DAILY_LIMIT:-30}
       # ---- T-CL-017 ---- bridge = the account holder's Claude subscription through the host
@@ -44,6 +46,9 @@ services:
       # ---- T-CL-022 ---- local virtual try-on (tools/tryon-bridge, host 127.0.0.1:8766). Token: TRYON_BRIDGE_TOKEN in .env.ai
       TRYON_BRIDGE_URL: ${TRYON_BRIDGE_URL:-http://host.docker.internal:8766}
       TRYON_DAILY_LIMIT: ${TRYON_DAILY_LIMIT:-20}
+      # ---- T-CL-030 ---- AI hanger pictures (tools/hanger-bridge, host 127.0.0.1:8767). Token: HANGER_BRIDGE_TOKEN in .env.ai
+      # Who may generate: HANGER_ALLOWED_USER_IDS in .env.ai (falls back to AI_ALLOWED_USER_IDS).
+      HANGER_BRIDGE_URL: ${HANGER_BRIDGE_URL:-http://host.docker.internal:8767}
     # Reaches the host from the container (Docker Desktop also resolves it natively; this makes Linux hosts work too).
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -73,13 +78,17 @@ services:
   rembg:
     image: danielgatis/rembg@sha256:98e72b790093dec3b21967e22c8eb75a0a67d458fdba7ef5fcc1900cad76396b
     container_name: closet-rembg
+    # serve.py = the normal rembg server with memory-lean onnxruntime options (bria-rmbg would peak at 13.5 GiB without them)
+    entrypoint: ["python", "/opt/closet/serve.py"]
     command: ["s", "--host", "0.0.0.0", "--port", "7000", "--no-ui"]
-    mem_limit: 3g # measured peak 2.0 GB with isnet-general-use (1.6 GB with u2net)
+    mem_limit: 8g # measured peak 6.7 GiB, 1.9 GiB between images (bria-rmbg, 2026-12-25)
     cpus: 4
     expose:
       - "7000"
     volumes:
-      - rembg-models:/root/.u2net
+      # rembg 2.0.85 keeps models here (the old mount on /root/.u2net stayed empty)
+      - rembg-models:/root/.rembg/models
+      - ./tools/rembg/serve.py:/opt/closet/serve.py:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7000/openapi.json', timeout=3)"]
       interval: 30s
