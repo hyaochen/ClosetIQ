@@ -1,0 +1,8 @@
+# NOT registered. Text only: run by the account holder, after setup-token.mjs, if the bridge should start at logon.
+# Task Scheduler must launch wscript.exe run-hidden.vbs, never powershell.exe directly (black window).
+#
+#   $vbs = "C:\Users\a0927\Desktop\Closet\tools\hanger-bridge\run-hidden.vbs"
+#   $a = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$vbs`""
+#   $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+#   $s = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+#   Register-ScheduledTask -TaskName "ClosetIQ hanger-bridge" -Action $a -Trigger $t -Settings $s
