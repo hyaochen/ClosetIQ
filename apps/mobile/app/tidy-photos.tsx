@@ -4,6 +4,7 @@ import { useColors } from '@/lib/theme';
 import { showAlert } from '@/lib/alert';
 import { invalidateWardrobe } from '@/lib/queries';
 import { useBackfill, startBackfill, cancelBackfill } from '@/lib/cutout';
+import { HangerBatchSection } from '@/components/hanger/HangerBatchSection';
 import { Screen, TopBar, Txt, Serif, Numeral, Button, BarMeter, Hairline } from '@/components/ui';
 
 /** 每次補跑的張數上限（後端上限 100，一次最多處理這麼多，剩下的再按一次繼續） */
@@ -114,6 +115,7 @@ export default function TidyPhotosScreen() {
                 新到舊、一次處理最多 {BATCH} 張。每張約幾秒，伺服器一次只做一張。
               </Txt>
             )}
+            <HangerBatchSection />
           </View>
         )}
       </Screen>
