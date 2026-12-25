@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '../lib/prisma.js';
 import { cutoutEnabled, enqueueCutout } from './cutout.service.js'; // ---- P2 ----
 import { storagePath } from '../lib/storage.js';
+import { hangerFilePaths } from '../lib/hanger-files.js';
 
 const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'];
 const MAX_SIZE = 10 * 1024 * 1024; // 10MB
@@ -139,6 +140,7 @@ export async function deleteClothingImage(imageId: string) {
   // ---- P2 ----
   if (image.cutoutPath) filePaths.push(image.cutoutPath);
   if (image.cutoutThumbPath) filePaths.push(image.cutoutThumbPath);
+  filePaths.push(...hangerFilePaths(image)); // T-CL-030: candidates and the picked hanger picture
   for (const filePath of filePaths) {
     try {
       await fs.unlink(path.join(storagePath(), filePath));

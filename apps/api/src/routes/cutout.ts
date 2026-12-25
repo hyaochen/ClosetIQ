@@ -2,6 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { invalidateHanger } from '../lib/hanger-files.js';
 import {
   cutoutEnabled,
   runCutout,
@@ -57,6 +58,7 @@ export async function cutoutRoutes(app: FastifyInstance) {
     if (!cutoutEnabled()) return reply.status(503).send({ error: '去背服務未啟用' });
 
     const wait = (request.query as any).wait === 'true';
+    await invalidateHanger(imageId); // a new cutout makes the old hanger picture stale
     await prisma.clothingImage.update({
       where: { id: imageId },
       data: { cutoutStatus: 'PENDING', cutoutError: null },

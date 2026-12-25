@@ -30,6 +30,7 @@ import { recapRoutes } from './routes/recap.js';
 import { cutoutRoutes } from './routes/cutout.js';
 import { analyzeRoutes } from './routes/analyze.js';
 import { tryonRoutes } from './routes/tryon.js'; // T-CL-022
+import { hangerRoutes } from './routes/hanger.js'; // T-CL-030
 import { outfitCanvasRoutes } from './routes/outfit-canvas.js'; // ---- P4 ----
 
 const app = Fastify({
@@ -85,6 +86,7 @@ async function start() {
   await app.register(cutoutRoutes);
   await app.register(analyzeRoutes);
   await app.register(tryonRoutes); // T-CL-022
+  await app.register(hangerRoutes); // T-CL-030
   await app.register(outfitCanvasRoutes); // ---- P4 ----
 
   // Health check
