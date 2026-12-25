@@ -106,6 +106,8 @@ model ClothingImage {
   hangerPath       String?   // the candidate the user picked
   hangerThumbPath  String?
   hangerShow       Boolean   @default(true) // false = show the photo even though a hanger picture exists
+  hangerSeeds      Int[]     @default([]) // seeds already used, so "regenerate" gives different pictures
+  hangerRejected   Boolean   @default(false) // the user turned the pictures down: batch skips this photo
   hangerJobId      String?   // results are written only while this still matches
   hangerError      String?
   hangerAt         DateTime?

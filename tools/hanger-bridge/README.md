@@ -8,8 +8,9 @@ hanging on a hanger. Nothing leaves the machine.
 closet-api --HTTP, Bearer--> host 127.0.0.1:8767 (server.py, FastAPI) --> Flux2KleinPipeline (CUDA)
 ```
 
-- `POST /generate` JSON `{ "image": "<base64 transparent png/webp>", "category": "TOP|OUTERWEAR|BOTTOM|DRESS" }`
-  returns `{ "candidates": [ { "seed": 1, "image": "<base64 png 832x1040>" }, ... ] (seeds 1 and 4), "ms": 12345 }`.
+- `POST /generate` JSON `{ "image": "<base64 transparent png/webp>", "category": "TOP|OUTERWEAR|BOTTOM|DRESS", "seeds": [a, b] }`
+  (`seeds` optional: two different integers 0..2147483647, otherwise 400; the api sends new ones on "regenerate")
+  returns `{ "candidates": [ { "seed": 1, "image": "<base64 png 832x1040>" }, ... ] (seeds 1 and 4 when none are sent), "ms": 12345 }`.
   `GET /health` is the ping (`loaded`, `busy`, `waiting`). Both need the Bearer token.
 - Loopback only (any other bind address is refused), one generation at a time, two may wait (then 429).
 - The pictures are display only. Try-on and the collage canvas keep using the cutout.

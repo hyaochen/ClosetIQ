@@ -12,6 +12,7 @@ import {
   getHangerBatch,
   hangerStatus,
   isHangerActive,
+  rejectHangerCandidates,
   requestHanger,
   selectHanger,
   startHangerBatch,
@@ -111,6 +112,18 @@ export async function hangerRoutes(app: FastifyInstance) {
     const { imageId } = request.params as { imageId: string };
     if (!(await findOwnImage(imageId, request.user.id))) return reply.status(404).send({ error: '找不到此圖片' });
     await discardHanger(imageId);
+    return reply.send({ image: view((await findOwnImage(imageId, request.user.id))!) });
+  });
+
+  // DELETE /api/images/:imageId/hanger/candidates - "neither of these", an earlier pick stays
+  app.delete('/api/images/:imageId/hanger/candidates', async (request, reply) => {
+    const { imageId } = request.params as { imageId: string };
+    if (!(await findOwnImage(imageId, request.user.id))) return reply.status(404).send({ error: '找不到此圖片' });
+    try {
+      await rejectHangerCandidates(imageId);
+    } catch (err) {
+      return fail(reply, err);
+    }
     return reply.send({ image: view((await findOwnImage(imageId, request.user.id))!) });
   });
 

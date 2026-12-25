@@ -3,7 +3,7 @@ import { View, ActivityIndicator, Pressable } from 'react-native';
 import { useColors } from '@/lib/theme';
 import { showAlert, showConfirm } from '@/lib/alert';
 import { fullImage, type ImageLike } from '@/lib/images';
-import { useHanger, useHangerStatus, generateHanger, discardHanger, HANGER_CATEGORIES } from '@/lib/hanger';
+import { useHanger, useHangerStatus, generateHanger, discardHanger, rejectHangerCandidates, HANGER_CATEGORIES } from '@/lib/hanger';
 import { Button, Txt, SectionHeader } from '@/components/ui';
 import { HangerPicker } from './HangerPicker';
 
@@ -76,6 +76,7 @@ export function HangerPanel({ image, category }: { image: ImageLike & { id: stri
       {!pending && (h.hangerPath || h.hangerCandidates.length > 0) ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 18, marginTop: 4 }}>
           {h.hangerStatus === 'DONE' && h.hangerCandidates.length > 0 ? link(choosing ? '收起候選圖' : '換另一張', () => setChoosing(!choosing)) : null}
+          {h.hangerPath && h.hangerStatus === 'READY' ? link('兩張都不要', () => act(() => rejectHangerCandidates(image.id), '移除失敗')) : null}
           {enabled ? link('重新產生', generate) : null}
           {link(h.hangerPath ? '移除衣架圖' : '都不要', discard)}
         </View>

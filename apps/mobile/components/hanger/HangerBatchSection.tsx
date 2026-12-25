@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useColors } from '@/lib/theme';
 import { showAlert } from '@/lib/alert';
 import { invalidateWardrobe } from '@/lib/queries';
-import { useHangerBatch, startHangerBatch, cancelHangerBatch, discardHanger } from '@/lib/hanger';
+import { useHangerBatch, startHangerBatch, cancelHangerBatch, rejectHangerCandidates } from '@/lib/hanger';
 import { Button, Txt, Serif, Numeral, BarMeter, SectionHeader } from '@/components/ui';
 import { HangerPicker } from './HangerPicker';
 
@@ -42,7 +42,7 @@ export function HangerBatchSection() {
     <View style={{ marginTop: 34 }}>
       <SectionHeader title="批次產生衣架圖" />
       <Txt size={13} tone="mute" style={{ lineHeight: 21, marginTop: 8 }}>
-        用 AI 幫衣櫃裡的上衣、外套、下身、洋裝畫出掛在衣架上的示意圖。批次只產生候選，每一件都由你挑選後才會換到衣櫃。
+        用 AI 幫衣櫃裡的上衣、外套、下身、洋裝畫出掛在衣架上的示意圖。批次只產生候選，每一件都由你挑選後衣櫃才會換成衣架圖。批次會先替還沒去背的衣服去背，所以衣櫃小圖會先變成去背圖。
       </Txt>
 
       <View style={{ marginTop: 14, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.ink, paddingVertical: 10, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
@@ -87,8 +87,8 @@ export function HangerBatchSection() {
                 <Serif size={15} medium numberOfLines={1}>{r.name}</Serif>
               </Pressable>
               <HangerPicker imageId={r.id} candidates={r.hangerCandidates} referencePath={r.referencePath} selectedPath={r.hangerPath} />
-              <Pressable onPress={() => act(() => discardHanger(r.id), '移除失敗')} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
-                <Txt size={12} style={{ textDecorationLine: 'underline' }}>兩張都不要</Txt>
+              <Pressable onPress={() => act(() => rejectHangerCandidates(r.id), '移除失敗')} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
+                <Txt size={12} style={{ textDecorationLine: 'underline' }}>{r.hangerPath ? '兩張都不要（保留目前的衣架圖）' : '兩張都不要'}</Txt>
               </Pressable>
             </View>
           ))}

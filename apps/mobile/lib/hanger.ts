@@ -86,6 +86,12 @@ export async function showHanger(imageId: string, show: boolean) {
   await changed(imageId);
 }
 
+/** 兩張都不要：有先前選定的圖就保留它。 */
+export async function rejectHangerCandidates(imageId: string) {
+  await api(`/api/images/${imageId}/hanger/candidates`, { method: 'DELETE' });
+  await changed(imageId);
+}
+
 export async function discardHanger(imageId: string) {
   await api(`/api/images/${imageId}/hanger`, { method: 'DELETE' });
   await changed(imageId);

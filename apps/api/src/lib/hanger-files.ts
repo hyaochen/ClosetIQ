@@ -46,15 +46,16 @@ export const HANGER_RESET = {
   hangerJobId: null, // a still running job no longer matches, so its result is thrown away
   hangerError: null,
   hangerAt: null,
-};
+}; // hangerSeeds and hangerRejected are history, not pictures: not reset here
 
 /** Drop all hanger pictures of one image (new cutout, "use the original", discard). */
 export async function invalidateHanger(imageId: string): Promise<void> {
   const image = await prisma.clothingImage.findUnique({
     where: { id: imageId },
-    select: { hangerStatus: true, hangerCandidates: true, hangerPath: true, hangerThumbPath: true },
+    select: { hangerStatus: true, hangerRejected: true, hangerCandidates: true, hangerPath: true, hangerThumbPath: true },
   });
-  if (!image || image.hangerStatus === 'NONE') return;
-  await prisma.clothingImage.update({ where: { id: imageId }, data: HANGER_RESET });
+  if (!image || (image.hangerStatus === 'NONE' && !image.hangerRejected)) return;
+  // the input changed, so this is not a rejection any more: the batch may pick the photo up again
+  await prisma.clothingImage.update({ where: { id: imageId }, data: { ...HANGER_RESET, hangerRejected: false } });
   await unlinkStored(hangerFilePaths(image));
 }

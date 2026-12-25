@@ -25,6 +25,7 @@ from PIL import Image
 
 import worker
 from prompts import CATEGORIES
+from seeds import parse_seeds
 
 HERE = Path(__file__).resolve().parent
 
@@ -149,7 +150,7 @@ def decode_image(b64: str) -> Image.Image:
     return img.convert("RGBA")
 
 
-def run(cutout: Image.Image, category: str):
+def run(cutout: Image.Image, category: str, seeds: list[int]):
     with model_lock:
         state["busy"] = True
         try:
@@ -162,7 +163,7 @@ def run(cutout: Image.Image, category: str):
             cutout.save(png, format="PNG")
             w = holder["worker"]
             try:
-                w.conn.send((png.getvalue(), category, SEEDS))
+                w.conn.send((png.getvalue(), category, seeds))
                 reply = w.receive(TIMEOUT_S)
             except (TimeoutError, EOFError, OSError):
                 w.stop(kill=True)  # stuck or dead: the next request starts a fresh one
@@ -213,6 +214,7 @@ async def generate(req: Request):
         if category not in CATEGORIES:
             raise ValueError("category must be one of " + ", ".join(CATEGORIES))
         cutout = decode_image(str(j.get("image", "")))
+        seeds = parse_seeds(j.get("seeds"), SEEDS)
     except Exception as e:  # noqa: BLE001
         log("POST /generate", 400, ms())
         return JSONResponse({"error": "bad request", "detail": str(e)[:120]}, status_code=400)
@@ -223,7 +225,7 @@ async def generate(req: Request):
         return JSONResponse({"error": "busy"}, status_code=429)
     state["waiting"] += 1
     try:
-        candidates, peak = await asyncio.to_thread(run, cutout, category)  # run() enforces TIMEOUT_S
+        candidates, peak = await asyncio.to_thread(run, cutout, category, seeds)  # run() enforces TIMEOUT_S
     except TimeoutError:
         log("POST /generate", 504, ms())
         return JSONResponse({"error": "timeout"}, status_code=504)

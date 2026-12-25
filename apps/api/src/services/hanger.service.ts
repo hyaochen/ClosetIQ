@@ -6,7 +6,7 @@
 // One image is worked on at a time; job state is in memory, results are in the database.
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { prisma } from '../lib/prisma.js';
 import { storagePath } from '../lib/storage.js';
@@ -74,13 +74,31 @@ interface BridgeCandidate {
   image: string;
 }
 
-async function callBridge(png: Buffer, category: string): Promise<BridgeCandidate[]> {
+const MAX_SEED = 2 ** 31 - 1;
+const SEED_HISTORY = 100;
+
+/** Undefined on the first run (the bridge has a tested default pair), afterwards two seeds not used yet. */
+function nextSeeds(used: number[]): number[] | undefined {
+  if (!used.length) return undefined;
+  const taken = new Set(used);
+  const fresh: number[] = [];
+  while (fresh.length < 2) {
+    const seed = randomInt(1, MAX_SEED); // never 0: that seed came out yellow across the board
+    if (!taken.has(seed)) {
+      taken.add(seed);
+      fresh.push(seed);
+    }
+  }
+  return fresh;
+}
+
+async function callBridge(png: Buffer, category: string, seeds?: number[]): Promise<BridgeCandidate[]> {
   let res: Response;
   try {
     res = await fetch(`${hangerUrl()}/generate`, {
       method: 'POST',
       headers: { ...authHeader(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: png.toString('base64'), category }),
+      body: JSON.stringify({ image: png.toString('base64'), category, seeds }),
       signal: AbortSignal.timeout(parseInt(process.env.HANGER_JOB_TIMEOUT_MS || '') || 600_000),
     });
   } catch (err: any) {
@@ -150,7 +168,7 @@ async function runHanger(imageId: string, jobId: string): Promise<HangerError | 
     if (!row || row.hangerJobId !== jobId) return null; // deleted / discarded while queued
 
     const png = await garmentPng(imageId);
-    const results = await callBridge(png, row.clothingItem.category);
+    const results = await callBridge(png, row.clothingItem.category, nextSeeds(row.hangerSeeds ?? []));
     const ref = await sharp(png).ensureAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
     const reference: Rgba = { data: ref.data, width: ref.info.width, height: ref.info.height };
 
@@ -173,7 +191,13 @@ async function runHanger(imageId: string, jobId: string): Promise<HangerError | 
     const before = await prisma.clothingImage.findUnique({ where: { id: imageId } });
     const saved = await prisma.clothingImage.updateMany({
       where: { id: imageId, hangerJobId: jobId },
-      data: { hangerStatus: 'READY', hangerCandidates: candidates as any, hangerError: null, hangerAt: new Date() },
+      data: {
+        hangerStatus: 'READY',
+        hangerCandidates: candidates as any,
+        hangerSeeds: [...(before?.hangerSeeds ?? []), ...candidates.map((c) => c.seed)].slice(-SEED_HISTORY),
+        hangerError: null,
+        hangerAt: new Date(),
+      },
     });
     if (saved.count === 0) {
       await unlinkStored(written);
@@ -225,6 +249,8 @@ export async function requestHanger(imageId: string, userId: string): Promise<vo
   if ([...active.values()].filter((u) => u === userId).length >= MAX_QUEUED_PER_USER) {
     throw new HangerError(429, '排隊中的衣架圖太多，請等前面的完成');
   }
+  // asking by hand takes back an earlier "no"
+  await prisma.clothingImage.update({ where: { id: imageId }, data: { hangerRejected: false } });
   await enqueue(imageId, userId);
 }
 
@@ -238,18 +264,32 @@ export async function selectHanger(imageId: string, index: number): Promise<void
   if (!picked) throw new HangerError(400, '沒有這張候選圖');
   await prisma.clothingImage.update({
     where: { id: imageId },
-    data: { hangerPath: picked.path, hangerThumbPath: picked.thumbPath, hangerStatus: 'DONE', hangerShow: true, hangerError: null },
+    data: { hangerPath: picked.path, hangerThumbPath: picked.thumbPath, hangerStatus: 'DONE', hangerShow: true, hangerRejected: false, hangerError: null },
   });
   // an earlier pick that is no longer one of the candidates is not reachable any more
   const still = new Set(candidates.flatMap((c) => [c.path, c.thumbPath]));
   await unlinkStored([image.hangerPath, image.hangerThumbPath].filter((p): p is string => !!p && !still.has(p)));
 }
 
-/** Forget all hanger pictures of this image. */
+/** "Neither of these": an earlier pick stays; without one the photo counts as turned down. */
+export async function rejectHangerCandidates(imageId: string): Promise<void> {
+  const image = await prisma.clothingImage.findUnique({ where: { id: imageId } });
+  if (!image) return;
+  if (active.has(imageId)) throw new HangerError(409, '這張照片正在產生中');
+  if (!image.hangerPath) return discardHanger(imageId);
+  await prisma.clothingImage.update({
+    where: { id: imageId },
+    data: { hangerStatus: 'DONE', hangerCandidates: [], hangerError: null },
+  });
+  const keep = new Set([image.hangerPath, image.hangerThumbPath]);
+  await unlinkStored(parseCandidates(image.hangerCandidates).flatMap((c) => [c.path, c.thumbPath]).filter((p) => !keep.has(p)));
+}
+
+/** The user removes all hanger pictures of this image (also a "no" for the batch). */
 export async function discardHanger(imageId: string): Promise<void> {
   const image = await prisma.clothingImage.findUnique({ where: { id: imageId } });
   if (!image) return;
-  await prisma.clothingImage.update({ where: { id: imageId }, data: HANGER_RESET });
+  await prisma.clothingImage.update({ where: { id: imageId }, data: { ...HANGER_RESET, hangerRejected: true } });
   await unlinkStored(hangerFilePaths(image));
 }
 
@@ -280,6 +320,7 @@ function batchWhere(userId: string) {
   return {
     isPrimary: true,
     hangerPath: null,
+    hangerRejected: false,
     hangerStatus: { in: ['NONE', 'FAILED', 'PENDING'] },
     id: { notIn: [...active.keys()] },
     clothingItem: { userId, isActive: true, category: { in: HANGER_CATEGORIES } },

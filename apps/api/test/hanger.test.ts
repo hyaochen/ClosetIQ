@@ -91,6 +91,7 @@ test('擁有者驗證：別人的圖片所有端點一律 404，且不寫入', a
     { method: 'PUT', url: '/api/images/img/hanger/selection', payload: { index: 0 } },
     { method: 'PATCH', url: '/api/images/img/hanger', payload: { show: false } },
     { method: 'DELETE', url: '/api/images/img/hanger' },
+    { method: 'DELETE', url: '/api/images/img/hanger/candidates' },
   ] as const;
   for (const c of calls) {
     const r = await app.inject({ ...c, headers });
