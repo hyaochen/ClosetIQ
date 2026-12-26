@@ -1,5 +1,7 @@
 """ClosetIQ hanger-bridge: host-side hanger picture generation (FLUX.2 klein, local GPU).
 
+The cutout is first described in one line by the account holder's Claude subscription (describe.py).
+
 Binds loopback only, Bearer token, one generation at a time (short wait queue). Pictures are processed in
 memory: nothing is written to disk and no image content is logged (one line per call: time, route, status, ms).
 The model is loaded on first use in a child process, which is ended after 10 idle minutes.
@@ -24,7 +26,8 @@ from fastapi.responses import JSONResponse
 from PIL import Image
 
 import worker
-from prompts import CATEGORIES
+from describe import describe
+from prompts import CATEGORIES, prompt_from
 from seeds import parse_seeds
 
 HERE = Path(__file__).resolve().parent
@@ -58,13 +61,17 @@ model_lock = threading.Lock()  # held for loading, generating and releasing
 class Worker:
     """Child process that holds the model; ending it is how memory is really given back."""
 
-    def __init__(self):
+    def __init__(self, timeout: float):
         ctx = multiprocessing.get_context("spawn")
         self.conn, child = ctx.Pipe()
         self.process = ctx.Process(target=worker.main, args=(child,), daemon=True)
         self.process.start()
         child.close()
-        reply = self.receive(TIMEOUT_S)
+        try:
+            reply = self.receive(timeout)
+        except (TimeoutError, EOFError, OSError):
+            self.stop(kill=True)
+            raise
         if reply[0] != "ready":
             self.stop()
             raise RuntimeError(f"model load failed: {reply[1]}")
@@ -151,20 +158,23 @@ def decode_image(b64: str) -> Image.Image:
 
 
 def run(cutout: Image.Image, category: str, seeds: list[int]):
+    deadline = time.time() + TIMEOUT_S  # the api gives up at 600 s: describing, loading and generating share this
+    described = describe(cutout)
+    prompt = prompt_from(category, described) if described else None
     with model_lock:
         state["busy"] = True
         try:
             if holder["worker"] is None or not holder["worker"].alive():
                 t0 = time.time()
-                holder["worker"] = Worker()
+                holder["worker"] = Worker(max(1, deadline - time.time()))
                 state["load_s"] = round(time.time() - t0, 1)
                 print(f"model loaded in {state['load_s']}s", flush=True)
             png = io.BytesIO()
             cutout.save(png, format="PNG")
             w = holder["worker"]
             try:
-                w.conn.send((png.getvalue(), category, seeds))
-                reply = w.receive(TIMEOUT_S)
+                w.conn.send((png.getvalue(), category, seeds, prompt))
+                reply = w.receive(max(1, deadline - time.time()))
             except (TimeoutError, EOFError, OSError):
                 w.stop(kill=True)  # stuck or dead: the next request starts a fresh one
                 holder["worker"] = None
@@ -172,7 +182,7 @@ def run(cutout: Image.Image, category: str, seeds: list[int]):
             if reply[0] != "ok":
                 raise RuntimeError(reply[1])
             out = [{"seed": seed, "image": base64.b64encode(data).decode()} for seed, data in reply[1]]
-            return out, reply[2]
+            return out, reply[2], reply[3]
         finally:
             state["busy"] = False
             state["last_used"] = time.time()
@@ -225,7 +235,7 @@ async def generate(req: Request):
         return JSONResponse({"error": "busy"}, status_code=429)
     state["waiting"] += 1
     try:
-        candidates, peak = await asyncio.to_thread(run, cutout, category, seeds)  # run() enforces TIMEOUT_S
+        candidates, peak, described = await asyncio.to_thread(run, cutout, category, seeds)  # run() enforces TIMEOUT_S
     except TimeoutError:
         log("POST /generate", 504, ms())
         return JSONResponse({"error": "timeout"}, status_code=504)
@@ -234,8 +244,8 @@ async def generate(req: Request):
         return JSONResponse({"error": "exec"}, status_code=502)
     finally:
         state["waiting"] -= 1
-    log("POST /generate", 200, ms(), f"peakGB={peak:.1f}")
-    return JSONResponse({"candidates": candidates, "ms": ms()})
+    log("POST /generate", 200, ms(), f"peakGB={peak:.1f} described={described}")
+    return JSONResponse({"candidates": candidates, "described": described, "ms": ms()})
 
 
 if __name__ == "__main__":

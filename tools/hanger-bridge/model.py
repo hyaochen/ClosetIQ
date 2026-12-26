@@ -1,8 +1,8 @@
 """FLUX.2 klein loading and inference for the hanger bridge.
 
 The GPU is shared with the resident try-on model, so the transformer is streamed with leaf_level group
-offload (about 2.3 GB peak VRAM). The text encoder (about 8 GB of RAM) is only loaded to compute the four
-category prompt embeddings once; they are stored in embeddings/ and reused.
+offload (about 2.3 GB peak VRAM). The text encoder (about 8 GB of RAM) stays on the CPU for the
+per-garment prompts; the four fallback embeddings are stored in embeddings/ and reused.
 """
 import gc
 import os
@@ -84,12 +84,24 @@ class Generator:
         )
         pipe.vae.to("cuda")
         self.pipe = pipe
+        self.encoder = None
 
-    def generate(self, cutout: Image.Image, category: str, seed: int) -> Image.Image:
+    def encode(self, prompt: str):
+        """Embedding of a one-off prompt. The text encoder stays on the CPU (about 8 GB of host RAM)."""
+        if self.encoder is None:
+            from diffusers import Flux2KleinPipeline
+
+            self.encoder = Flux2KleinPipeline.from_pretrained(
+                REPO, revision=REVISION, dtype=torch.bfloat16, local_files_only=True, transformer=None, vae=None
+            )
+        with torch.no_grad():
+            return self.encoder.encode_prompt(prompt, device="cpu")[0]
+
+    def generate(self, cutout: Image.Image, embeds, seed: int) -> Image.Image:
         with torch.no_grad():
             return self.pipe(
                 image=compose_input(cutout),
-                prompt_embeds=self.embeds[category].to("cuda"),
+                prompt_embeds=embeds.to("cuda"),
                 width=WIDTH,
                 height=HEIGHT,
                 guidance_scale=1.0,

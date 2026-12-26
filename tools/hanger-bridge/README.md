@@ -2,7 +2,8 @@
 
 Host-side GPU service for the AI hanger pictures (T-CL-030). `closet-api` sends the transparent cutout of a
 garment and its category; FLUX.2 klein 4B (Apache-2.0, runs locally) returns two candidate pictures of it
-hanging on a hanger. Nothing leaves the machine.
+hanging on a hanger. Before that the cutout is sent to Claude (the account holder's subscription, `claude -p`,
+`describe.py`) for a one-line description of the garment; the picture itself is generated locally.
 
 ```
 closet-api --HTTP, Bearer--> host 127.0.0.1:8767 (server.py, FastAPI) --> Flux2KleinPipeline (CUDA)
@@ -10,17 +11,19 @@ closet-api --HTTP, Bearer--> host 127.0.0.1:8767 (server.py, FastAPI) --> Flux2K
 
 - `POST /generate` JSON `{ "image": "<base64 transparent png/webp>", "category": "TOP|OUTERWEAR|BOTTOM|DRESS", "seeds": [a, b] }`
   (`seeds` optional: two different integers 0..2147483647, otherwise 400; the api sends new ones on "regenerate")
-  returns `{ "candidates": [ { "seed": 1, "image": "<base64 png 832x1040>" }, ... ] (seeds 1 and 4 when none are sent), "ms": 12345 }`.
+  returns `{ "candidates": [ { "seed": 1, "image": "<base64 png 832x1040>" }, ... ] (seeds 1 and 4 when none are sent), "described": true, "ms": 12345 }`.
   `GET /health` is the ping (`loaded`, `busy`, `waiting`). Both need the Bearer token.
 - Loopback only (any other bind address is refused), one generation at a time, two may wait (then 429).
 - The pictures are display only. Try-on and the collage canvas keep using the cutout.
 - Colour correction happens in the api (`apps/api/src/lib/hanger-color.ts`), which has the rembg sidecar for the mask.
-- Prompts are fixed per category (`prompts.py`) and never name garment parts: the model paints what is named.
+- Prompts are built from that description (`prompt_from`). When it fails, the fixed category prompt is used and the
+  log line says `described=False`. Settings: `HANGER_DESCRIBE_MODEL` (sonnet), `HANGER_DESCRIBE_TIMEOUT_S` (90), `CLAUDE_BIN`. Those fixed prompts never name garment parts: the model paints what is named.
+- The subscription is for the account holder only, so `HANGER_ALLOWED_USER_IDS` must not list anyone else.
 - GPU: the transformer is streamed with leaf_level group offload (about 2.3 GB peak), so the resident try-on
-  model is not affected. The text encoder (about 8 GB RAM) is only used to precompute the four prompt embeddings
-  (`embeddings/`, gitignored).
+  model is not affected. The text encoder (about 8 GB RAM) stays on the CPU and is freed with the
+  model; the four fallback embeddings are precomputed (`embeddings/`, gitignored).
 - The model is loaded on first use in a child process (`worker.py`), which is ended after 10 idle minutes
-  (`HANGER_IDLE_SECONDS`). While loaded it holds about 13 GB of host RAM; releasing inside one process did not
+  (`HANGER_IDLE_SECONDS`). While loaded it holds about 21 GB of host RAM (text encoder included); releasing inside one process did not
   give that back, ending the process does.
 - Offline: `HF_HUB_OFFLINE=1` is set by default; nothing is downloaded at run time.
 
@@ -49,4 +52,4 @@ Not registered as a logon task; `register-task.ps1.txt` has the commands for the
 Accounts that may generate: `HANGER_ALLOWED_USER_IDS` in `.env.ai`, or `AI_ALLOWED_USER_IDS` when it is not set.
 The bridge being down is safe: generation is hidden within 60 s, existing hanger pictures keep working.
 
-Unit test (no GPU): `python -m unittest test_prompts` inside this folder.
+Unit test (no GPU): `python -m unittest test_prompts test_describe test_seeds` inside this folder.

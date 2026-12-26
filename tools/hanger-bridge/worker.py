@@ -19,18 +19,24 @@ def main(conn):
             job = conn.recv()
             if job is None:
                 break
-            cutout_png, category, seeds = job
+            cutout_png, category, seeds, prompt = job
             try:
                 cutout = Image.open(io.BytesIO(cutout_png)).convert("RGBA")
                 torch.cuda.reset_peak_memory_stats()
+                embeds, described = generator.embeds[category], False
+                if prompt:
+                    try:
+                        embeds, described = generator.encode(prompt), True
+                    except Exception as e:  # noqa: BLE001  the fixed prompt still works
+                        print(f"encode failed: {type(e).__name__}", flush=True)
                 out = []
                 for seed in seeds:
                     buf = io.BytesIO()
-                    generator.generate(cutout, category, seed).save(buf, format="PNG")
+                    generator.generate(cutout, embeds, seed).save(buf, format="PNG")
                     out.append((seed, buf.getvalue()))
                 peak = torch.cuda.max_memory_allocated() / 1e9
                 torch.cuda.empty_cache()
-                conn.send(("ok", out, peak))
+                conn.send(("ok", out, peak, described))
             except Exception as e:  # noqa: BLE001
                 torch.cuda.empty_cache()
                 conn.send(("error", type(e).__name__))  # type only, no content
